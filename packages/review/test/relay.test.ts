@@ -170,28 +170,47 @@ describe("review.js mcp", () => {
     ]);
   });
 
+  // One request per test: the mock answers in call order, and two requests
+  // sent together can reach it in either order.
   it("answers a request with a JSON-RPC error when the server fails", async () => {
     const dir = home({});
-    const server = mockGitHub([
-      { status: 502, body: { message: "Internal server error" } },
-      { status: 200, body: "<html>not json</html>" },
+    const server = mockGitHub([{ status: 502, body: { message: "Internal server error" } }]);
+
+    const { replies } = await relay([JSON.stringify(call)], { ...server.options, home: dir });
+
+    expect(replies).toEqual([
+      { jsonrpc: "2.0", id: 2, error: { code: -32603, message: "The mizcode-reviewer server answered HTTP 502." } },
     ]);
+  });
 
-    const { replies } = await relay([JSON.stringify(call), JSON.stringify({ ...call, id: 4 })], {
-      ...server.options,
-      home: dir,
-    });
+  it("answers a request with a JSON-RPC error when the server's answer is not JSON", async () => {
+    const dir = home({});
+    const server = mockGitHub([{ status: 200, body: "<html>not json</html>" }]);
 
-    expect(replies).toContainEqual({
-      jsonrpc: "2.0",
-      id: 2,
-      error: { code: -32603, message: "The mizcode-reviewer server answered HTTP 502." },
-    });
-    expect(replies).toContainEqual({
-      jsonrpc: "2.0",
-      id: 4,
-      error: { code: -32603, message: "The mizcode-reviewer server sent an answer that is not JSON." },
-    });
+    const { replies } = await relay([JSON.stringify(call)], { ...server.options, home: dir });
+
+    expect(replies).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        error: { code: -32603, message: "The mizcode-reviewer server sent an answer that is not JSON." },
+      },
+    ]);
+  });
+
+  it("answers a request with a JSON-RPC error when the server sends an empty answer", async () => {
+    const dir = home({});
+    const server = mockGitHub([{ status: 200, body: "  \n" }]);
+
+    const { replies } = await relay([JSON.stringify(call)], { ...server.options, home: dir });
+
+    expect(replies).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        error: { code: -32603, message: "The mizcode-reviewer server sent an empty answer." },
+      },
+    ]);
   });
 
   it("answers a line that is not JSON with a parse error and skips blank lines", async () => {

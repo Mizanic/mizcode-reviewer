@@ -81,7 +81,12 @@ async function forward(line: string, options: RunOptions): Promise<string | null
     if (id === undefined) return null;
     return errorReply(id, -32603, `The mizcode-reviewer server answered HTTP ${response.status}.`);
   }
-  if (text.trim() === "") return null;
+  // A notification gets no answer, so the server may send none. A request
+  // must get one, or OpenCode waits until it times out.
+  if (text.trim() === "") {
+    if (id === undefined) return null;
+    return errorReply(id, -32603, "The mizcode-reviewer server sent an empty answer.");
+  }
   try {
     // One message per line: the server's JSON may span lines.
     return JSON.stringify(JSON.parse(text));
