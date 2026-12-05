@@ -50,7 +50,8 @@ never as the user.
 First run `node --version`. If the command is not found, or the major version
 is below 22, stop before gather. Tell the user to install Node.js 22 or later
 from https://nodejs.org/en/download, then restart Claude Code, Codex or
-OpenCode so the plugin can use it. Do not look for another Node.js on the
+OpenCode so the plugin can use it. In OpenCode, restarting means running
+`opencode service restart`. Do not look for another Node.js on the
 machine: the plugin uses the same `node` to send the user's sign-in to the
 server, so the review could not be posted.
 
@@ -386,7 +387,10 @@ To post, call the MCP tool `submit_review` with that JSON as its arguments,
 unchanged. Do this even when `findings.json` is empty: GitHub must receive the
 one-line “no findings” review so the user does not have to search elsewhere
 for the result. If the tool is not available, the `mizcode-reviewer` MCP
-server is not set up: stop, report the findings, and say so.
+server is not set up: stop, report the findings, and say so. Do not post
+another way. In OpenCode, tell the user to run `opencode service restart`:
+its background service started before Node.js was installed, so it could
+not start the plugin's MCP server.
 
 `submit_review` returns `{"review_id", "html_url"}`, or an error as
 `{"error", "message"}`:
