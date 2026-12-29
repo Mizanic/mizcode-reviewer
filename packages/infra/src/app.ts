@@ -4,8 +4,7 @@
 //   npx cdk deploy --profile <the AWS profile for the plan B account>
 //
 // The account comes from the profile, so no account ID is in this repo. The
-// two SecureString parameters must exist before the first request; see
-// stack.ts.
+// GitHub and Source credentials are SecureString parameters named in stack.ts.
 
 import { App } from "aws-cdk-lib";
 import { McpStack } from "./stack.ts";

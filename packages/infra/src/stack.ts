@@ -3,11 +3,11 @@
 // The function runs packages/server/src/lambda.ts. The gateway does no auth:
 // the code checks the token on every tool call.
 //
-// The App private key and the App's client secret are SecureString
+// The GitHub App key and client secret and the Source app secret are SecureString
 // parameters in SSM Parameter Store. CloudFormation can't create
 // SecureString parameters, so they are not in this stack: the owner puts them
 // in once with aws ssm put-parameter, and the stack only lets the function
-// read those two names. No secret value is ever in the template.
+// read the named parameters. No secret value is ever in the template.
 
 import { fileURLToPath } from "node:url";
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
@@ -18,6 +18,7 @@ import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
 
+export const SOURCE_SECRET_PARAMETER = "/mizcode-reviewer/source/app-secret";
 export const APP_KEY_PARAMETER = "/mizcode-reviewer/app-private-key";
 export const CLIENT_SECRET_PARAMETER = "/mizcode-reviewer/client-secret";
 
@@ -47,6 +48,7 @@ export class McpStack extends Stack {
       timeout: Duration.seconds(25),
       logGroup,
       environment: {
+        MIZCODE_SOURCE_SECRET_PARAMETER: SOURCE_SECRET_PARAMETER,
         MIZCODE_APP_ID: props.appId,
         MIZCODE_CLIENT_ID: props.clientId,
         MIZCODE_APP_KEY_PARAMETER: APP_KEY_PARAMETER,
@@ -67,7 +69,7 @@ export class McpStack extends Stack {
     handler.addToRolePolicy(
       new PolicyStatement({
         actions: ["ssm:GetParameters"],
-        resources: [APP_KEY_PARAMETER, CLIENT_SECRET_PARAMETER].map((name) =>
+        resources: [APP_KEY_PARAMETER, CLIENT_SECRET_PARAMETER, SOURCE_SECRET_PARAMETER].map((name) =>
           this.formatArn({ service: "ssm", resource: "parameter", resourceName: name.slice(1) }),
         ),
       }),

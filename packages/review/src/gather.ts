@@ -19,22 +19,24 @@ import {
 } from "../../server/src/index.js";
 import { BadInput } from "./config.js";
 import { NotSignedIn, userToken } from "./signin.js";
-import { localDiff, makeWorktree, originRepo } from "./git.js";
+import { readSource, sourceWorkspace } from "./source.js";
+import { git, githubRepoFromUrl, localDiff, makeWorktree, sourceRepo } from "./git.js";
 import type { RunOptions } from "./review.js";
 
 const OPTIONS = {
+  forge: { type: "string" },
   repo: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 
-export const GATHER_USAGE = `Usage: review.js gather <pr> [--repo <owner/name>]
+export const GATHER_USAGE = `Usage: review.js gather <pr> [--repo <owner/name>] [--forge github|source]
 
-Reads the pull request, its diff, its body and its review threads as the
-GitHub App, and stages them in a new temp workdir. When run from a clone of
-the repository, also makes a detached worktree of the PR head at head/, and
-builds the diff from the clone when GitHub will not serve it.
+Stages the pull request, diff, body and threads in a new temp workdir.
+Source uses MIZCODE_SOURCE_TOKEN for reads and the shared MCP access check.
+A matching clone allows a detached GitHub worktree or a Source workspace.
 
 Options:
+  --forge <forge>      Use source for TanStack Source, github for GitHub
   --repo <owner/name>  The repository. Default: origin of the clone in the
                        current directory
   -h, --help           Show this help
@@ -73,7 +75,7 @@ function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-async function readArgs(argv: string[], cwd: string): Promise<{ help: true } | { repo: Repo; pullNumber: number }> {
+async function readArgs(argv: string[], cwd: string): Promise<{ help: true } | { repo: Repo; pullNumber: number; source: boolean }> {
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options: OPTIONS, strict: true, allowPositionals: true });
@@ -91,13 +93,21 @@ async function readArgs(argv: string[], cwd: string): Promise<{ help: true } | {
     throw new BadInput(`<pr> must be a pull request number, not "${pr}".`);
   }
 
-  const name = parsed.values.repo ?? (await originRepo(cwd));
+  const forge = parsed.values.forge;
+  if (forge !== undefined && forge !== "source" && forge !== "github") throw new BadInput("--forge must be github or source.");
+  const origin = (await git(["config", "--get", "remote.origin.url"], cwd)).stdout;
+  const fromSource = sourceRepo(origin);
+  const explicit = parsed.values.repo;
+  const source = forge === "source" || (forge === undefined && fromSource !== undefined &&
+    (explicit === undefined || explicit.toLowerCase() === fromSource.toLowerCase()));
+  const name = explicit ?? (source ? fromSource : githubRepoFromUrl(origin));
+  if (source && !name) throw new BadInput("Pass --repo owner/name for the Source repository.");
   if (name === undefined) {
     throw new BadInput("Pass --repo owner/name, or run inside a clone whose origin remote is on github.com.");
   }
   const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(name);
   if (!match) throw new BadInput(`--repo must be owner/name, not "${name}".`);
-  return { repo: { owner: match[1] as string, name: match[2] as string }, pullNumber };
+  return { repo: { owner: match[1] as string, name: match[2] as string }, pullNumber, source };
 }
 
 // Returns the text to print: the usage, or the gather result as JSON.
@@ -108,6 +118,81 @@ export async function gather(argv: string[], options: RunOptions): Promise<strin
   const { repo, pullNumber } = args;
   const repoName = `${repo.owner}/${repo.name}`;
 
+  const notes: string[] = [];
+  const staged = args.source
+    ? await readSource(repoName, pullNumber, options)
+    : await readGithub(repo, pullNumber, options, notes);
+  const { pull, files, threads } = staged;
+  const diffError = "diffError" in staged ? staged.diffError : null;
+  const workdir = await mkdtemp(join(options.tmpdir ?? tmpdir(), `mizcode-review-${pullNumber}-`));
+  let diffFile: string | null = null;
+  if (staged.diff !== undefined) {
+    diffFile = join(workdir, "diff.patch");
+    await writeFile(diffFile, staged.diff, "utf8");
+  }
+  await writeFile(join(workdir, "pr_body.md"), pull.body, "utf8");
+  const threadRows = threads.map(threadRow);
+  const threadsFile = join(workdir, "threads.json");
+  await writeFile(threadsFile, json(threadRows), "utf8");
+
+  const made = args.source
+    ? await sourceWorkspace(repoName, pullNumber, pull.headSha, cwd)
+    : await makeWorktree(repoName, pullNumber, pull.headSha, workdir, cwd);
+  if (made.note) notes.push(made.note);
+
+  // Without diff.patch a reviewer cannot tell which lines it may comment on,
+  // and post refuses the whole review for one anchor outside the diff. Build
+  // it from the clone when GitHub would not serve it.
+  if (diffError !== null) {
+    const local = made.worktree ? await localDiff(repoName, pull.base, made.worktree, cwd) : { note: "no head/ worktree" };
+    if (local.diff !== undefined) {
+      diffFile = join(workdir, "diff.patch");
+      await writeFile(diffFile, local.diff, "utf8");
+      notes.push(`could not fetch the diff (${diffError}); built diff.patch from the local clone`);
+    } else {
+      notes.push(`could not fetch the diff (${diffError}) or build it locally (${local.note}); read files individually`);
+    }
+  }
+
+  const state = {
+    ...(args.source && { forge: "source" }),
+    ...("workspace" in made && { workspace: made.workspace }),
+    repo: repoName,
+    pr: pullNumber,
+    head_sha: pull.headSha,
+    base: pull.base,
+    url: pull.url,
+    workdir,
+    worktree: made.worktree,
+    repo_root: made.repoRoot,
+  };
+  await writeFile(join(workdir, "state.json"), json(state), "utf8");
+
+  return `${json({
+    ...(args.source && { forge: "source" }),
+    repo: repoName,
+    pr: pullNumber,
+    title: pull.title,
+    url: pull.url,
+    base: pull.base,
+    head_sha: pull.headSha,
+    changed_files: pull.changedFiles,
+    additions: pull.additions,
+    deletions: pull.deletions,
+    files,
+    threads_open: threadRows.filter((t) => !t.is_resolved).length,
+    threads_resolved: threadRows.filter((t) => t.is_resolved).length,
+    workdir,
+    diff: diffFile,
+    threads: threadsFile,
+    pr_body: join(workdir, "pr_body.md"),
+    worktree: made.worktree,
+    notes,
+  })}\n`;
+}
+
+async function readGithub(repo: Repo, pullNumber: number, options: RunOptions, notes: string[]) {
+  const repoName = `${repo.owner}/${repo.name}`;
   // The signed-in user's token reads the pull request. It can read only
   // where mizcode-reviewer[bot] is installed and the user has access.
   const token = await userToken(options);
@@ -129,20 +214,13 @@ export async function gather(argv: string[], options: RunOptions): Promise<strin
   }
   const files = await listPullRequestFiles(repo, pullNumber, token, options);
 
-  const workdir = await mkdtemp(join(options.tmpdir ?? tmpdir(), `mizcode-review-${pullNumber}-`));
-  const notes: string[] = [];
-
-  let diffFile: string | null = null;
+  let diff: string | undefined;
   let diffError: string | null = null;
   try {
-    const diff = await getPullRequestDiff(repo, pullNumber, token, options);
-    diffFile = join(workdir, "diff.patch");
-    await writeFile(diffFile, diff, "utf8");
+    diff = await getPullRequestDiff(repo, pullNumber, token, options);
   } catch (error) {
     diffError = errorText(error);
   }
-
-  await writeFile(join(workdir, "pr_body.md"), pull.body, "utf8");
 
   let threads: ReviewThread[];
   try {
@@ -151,57 +229,5 @@ export async function gather(argv: string[], options: RunOptions): Promise<strin
     threads = error instanceof ReviewThreadsError ? error.threads : [];
     notes.push(`could not fetch review threads (${errorText(error)}); existing-thread dedup may be incomplete`);
   }
-  const threadRows = threads.map(threadRow);
-  const threadsFile = join(workdir, "threads.json");
-  await writeFile(threadsFile, json(threadRows), "utf8");
-
-  const made = await makeWorktree(repoName, pullNumber, pull.headSha, workdir, cwd);
-  if (made.note) notes.push(made.note);
-
-  // Without diff.patch a reviewer cannot tell which lines it may comment on,
-  // and post refuses the whole review for one anchor outside the diff. Build
-  // it from the clone when GitHub would not serve it.
-  if (diffError !== null) {
-    const local = made.worktree ? await localDiff(repoName, pull.base, made.worktree, cwd) : { note: "no head/ worktree" };
-    if (local.diff !== undefined) {
-      diffFile = join(workdir, "diff.patch");
-      await writeFile(diffFile, local.diff, "utf8");
-      notes.push(`could not fetch the diff (${diffError}); built diff.patch from the local clone`);
-    } else {
-      notes.push(`could not fetch the diff (${diffError}) or build it locally (${local.note}); read files individually`);
-    }
-  }
-
-  const state = {
-    repo: repoName,
-    pr: pullNumber,
-    head_sha: pull.headSha,
-    base: pull.base,
-    url: pull.url,
-    workdir,
-    worktree: made.worktree,
-    repo_root: made.repoRoot,
-  };
-  await writeFile(join(workdir, "state.json"), json(state), "utf8");
-
-  return `${json({
-    repo: repoName,
-    pr: pullNumber,
-    title: pull.title,
-    url: pull.url,
-    base: pull.base,
-    head_sha: pull.headSha,
-    changed_files: pull.changedFiles,
-    additions: pull.additions,
-    deletions: pull.deletions,
-    files,
-    threads_open: threadRows.filter((t) => !t.is_resolved).length,
-    threads_resolved: threadRows.filter((t) => t.is_resolved).length,
-    workdir,
-    diff: diffFile,
-    threads: threadsFile,
-    pr_body: join(workdir, "pr_body.md"),
-    worktree: made.worktree,
-    notes,
-  })}\n`;
+  return { pull, files, threads, diff, diffError };
 }

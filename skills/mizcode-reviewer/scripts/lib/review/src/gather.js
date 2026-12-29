@@ -8,19 +8,21 @@ import { parseArgs } from "node:util";
 import { GitHubClientError, INSTALL_URL, ReviewThreadsError, getPullRequest, getPullRequestDiff, getReviewThreads, listPullRequestFiles, } from "../../server/src/index.js";
 import { BadInput } from "./config.js";
 import { NotSignedIn, userToken } from "./signin.js";
-import { localDiff, makeWorktree, originRepo } from "./git.js";
+import { readSource, sourceWorkspace } from "./source.js";
+import { git, githubRepoFromUrl, localDiff, makeWorktree, sourceRepo } from "./git.js";
 const OPTIONS = {
+    forge: { type: "string" },
     repo: { type: "string" },
     help: { type: "boolean", short: "h" },
 };
-export const GATHER_USAGE = `Usage: review.js gather <pr> [--repo <owner/name>]
+export const GATHER_USAGE = `Usage: review.js gather <pr> [--repo <owner/name>] [--forge github|source]
 
-Reads the pull request, its diff, its body and its review threads as the
-GitHub App, and stages them in a new temp workdir. When run from a clone of
-the repository, also makes a detached worktree of the PR head at head/, and
-builds the diff from the clone when GitHub will not serve it.
+Stages the pull request, diff, body and threads in a new temp workdir.
+Source uses MIZCODE_SOURCE_TOKEN for reads and the shared MCP access check.
+A matching clone allows a detached GitHub worktree or a Source workspace.
 
 Options:
+  --forge <forge>      Use source for TanStack Source, github for GitHub
   --repo <owner/name>  The repository. Default: origin of the clone in the
                        current directory
   -h, --help           Show this help
@@ -71,14 +73,24 @@ async function readArgs(argv, cwd) {
     if (!/^#?[1-9]\d*$/.test(pr) || !Number.isSafeInteger(pullNumber)) {
         throw new BadInput(`<pr> must be a pull request number, not "${pr}".`);
     }
-    const name = parsed.values.repo ?? (await originRepo(cwd));
+    const forge = parsed.values.forge;
+    if (forge !== undefined && forge !== "source" && forge !== "github")
+        throw new BadInput("--forge must be github or source.");
+    const origin = (await git(["config", "--get", "remote.origin.url"], cwd)).stdout;
+    const fromSource = sourceRepo(origin);
+    const explicit = parsed.values.repo;
+    const source = forge === "source" || (forge === undefined && fromSource !== undefined &&
+        (explicit === undefined || explicit.toLowerCase() === fromSource.toLowerCase()));
+    const name = explicit ?? (source ? fromSource : githubRepoFromUrl(origin));
+    if (source && !name)
+        throw new BadInput("Pass --repo owner/name for the Source repository.");
     if (name === undefined) {
         throw new BadInput("Pass --repo owner/name, or run inside a clone whose origin remote is on github.com.");
     }
     const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(name);
     if (!match)
         throw new BadInput(`--repo must be owner/name, not "${name}".`);
-    return { repo: { owner: match[1], name: match[2] }, pullNumber };
+    return { repo: { owner: match[1], name: match[2] }, pullNumber, source };
 }
 // Returns the text to print: the usage, or the gather result as JSON.
 export async function gather(argv, options) {
@@ -88,49 +100,25 @@ export async function gather(argv, options) {
         return GATHER_USAGE;
     const { repo, pullNumber } = args;
     const repoName = `${repo.owner}/${repo.name}`;
-    // The signed-in user's token reads the pull request. It can read only
-    // where mizcode-reviewer[bot] is installed and the user has access.
-    const token = await userToken(options);
-    let pull;
-    try {
-        pull = await getPullRequest(repo, pullNumber, token, options);
-    }
-    catch (error) {
-        // A revoked token still looks valid in token.json until GitHub refuses it.
-        if (error instanceof GitHubClientError && error.status === 401) {
-            throw new NotSignedIn("GitHub rejected the saved sign-in. Run review.js login.");
-        }
-        if (error instanceof GitHubClientError && error.status === 404) {
-            throw new GitHubClientError("not_installed", `Could not read ${repoName}#${pullNumber}. Check the pull request number, and that mizcode-reviewer[bot] is installed on ${repoName}: ${INSTALL_URL}`);
-        }
-        throw error;
-    }
-    const files = await listPullRequestFiles(repo, pullNumber, token, options);
-    const workdir = await mkdtemp(join(options.tmpdir ?? tmpdir(), `mizcode-review-${pullNumber}-`));
     const notes = [];
+    const staged = args.source
+        ? await readSource(repoName, pullNumber, options)
+        : await readGithub(repo, pullNumber, options, notes);
+    const { pull, files, threads } = staged;
+    const diffError = "diffError" in staged ? staged.diffError : null;
+    const workdir = await mkdtemp(join(options.tmpdir ?? tmpdir(), `mizcode-review-${pullNumber}-`));
     let diffFile = null;
-    let diffError = null;
-    try {
-        const diff = await getPullRequestDiff(repo, pullNumber, token, options);
+    if (staged.diff !== undefined) {
         diffFile = join(workdir, "diff.patch");
-        await writeFile(diffFile, diff, "utf8");
-    }
-    catch (error) {
-        diffError = errorText(error);
+        await writeFile(diffFile, staged.diff, "utf8");
     }
     await writeFile(join(workdir, "pr_body.md"), pull.body, "utf8");
-    let threads;
-    try {
-        threads = await getReviewThreads(repo, pullNumber, token, options);
-    }
-    catch (error) {
-        threads = error instanceof ReviewThreadsError ? error.threads : [];
-        notes.push(`could not fetch review threads (${errorText(error)}); existing-thread dedup may be incomplete`);
-    }
     const threadRows = threads.map(threadRow);
     const threadsFile = join(workdir, "threads.json");
     await writeFile(threadsFile, json(threadRows), "utf8");
-    const made = await makeWorktree(repoName, pullNumber, pull.headSha, workdir, cwd);
+    const made = args.source
+        ? await sourceWorkspace(repoName, pullNumber, pull.headSha, cwd)
+        : await makeWorktree(repoName, pullNumber, pull.headSha, workdir, cwd);
     if (made.note)
         notes.push(made.note);
     // Without diff.patch a reviewer cannot tell which lines it may comment on,
@@ -148,6 +136,8 @@ export async function gather(argv, options) {
         }
     }
     const state = {
+        ...(args.source && { forge: "source" }),
+        ...("workspace" in made && { workspace: made.workspace }),
         repo: repoName,
         pr: pullNumber,
         head_sha: pull.headSha,
@@ -159,6 +149,7 @@ export async function gather(argv, options) {
     };
     await writeFile(join(workdir, "state.json"), json(state), "utf8");
     return `${json({
+        ...(args.source && { forge: "source" }),
         repo: repoName,
         pr: pullNumber,
         title: pull.title,
@@ -178,4 +169,42 @@ export async function gather(argv, options) {
         worktree: made.worktree,
         notes,
     })}\n`;
+}
+async function readGithub(repo, pullNumber, options, notes) {
+    const repoName = `${repo.owner}/${repo.name}`;
+    // The signed-in user's token reads the pull request. It can read only
+    // where mizcode-reviewer[bot] is installed and the user has access.
+    const token = await userToken(options);
+    let pull;
+    try {
+        pull = await getPullRequest(repo, pullNumber, token, options);
+    }
+    catch (error) {
+        // A revoked token still looks valid in token.json until GitHub refuses it.
+        if (error instanceof GitHubClientError && error.status === 401) {
+            throw new NotSignedIn("GitHub rejected the saved sign-in. Run review.js login.");
+        }
+        if (error instanceof GitHubClientError && error.status === 404) {
+            throw new GitHubClientError("not_installed", `Could not read ${repoName}#${pullNumber}. Check the pull request number, and that mizcode-reviewer[bot] is installed on ${repoName}: ${INSTALL_URL}`);
+        }
+        throw error;
+    }
+    const files = await listPullRequestFiles(repo, pullNumber, token, options);
+    let diff;
+    let diffError = null;
+    try {
+        diff = await getPullRequestDiff(repo, pullNumber, token, options);
+    }
+    catch (error) {
+        diffError = errorText(error);
+    }
+    let threads;
+    try {
+        threads = await getReviewThreads(repo, pullNumber, token, options);
+    }
+    catch (error) {
+        threads = error instanceof ReviewThreadsError ? error.threads : [];
+        notes.push(`could not fetch review threads (${errorText(error)}); existing-thread dedup may be incomplete`);
+    }
+    return { pull, files, threads, diff, diffError };
 }

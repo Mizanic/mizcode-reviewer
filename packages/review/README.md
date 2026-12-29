@@ -8,7 +8,15 @@ This README is the command contract. Another runtime, for example a Python versi
 
 `npm run build` at the repository root compiles this package and the GitHub client it uses into `skills/mizcode-reviewer/scripts/lib/`. After that, the `skills/mizcode-reviewer/` folder runs on its own with Node.js 22 or later and git. It needs no `npm install`, no global link and no `node_modules`.
 
-## Settings
+## TanStack Source
+
+Use `review.js gather <pr> --forge source --repo owner/name` with the Source PR number. See [token setup](../../README.md#tanstack-source). In a Source clone, omitting both options selects the Source origin. An explicit repository matching that Source origin also selects Source. Otherwise the default is GitHub.
+
+The CLI calls the shared MCP tools directly with `Authorization: Source <personal token>` and `forge: "source"`. Gather calls `check_repo` first, then reads the PR, diff, files and threads from Source. It refuses incomplete or inconsistent snapshots. The workdir and output include `forge: "source"`. In a matching clone the `worktree` path points to a separate `src ws` workspace pinned to the full head, with setup hooks disabled. Cleanup closes that workspace by its recorded name without teardown hooks.
+
+The same `post` command renders the review. Its dry run includes the forge. Without `--dry-run` it calls `submit_review` on the shared server and prints the review URL. The server rechecks write access, verifies the install identity, refuses pending drafts, and checks for the same summary and inline findings on the same commit across all timeline pages. Source errors include `no_access` and `source_error` (exit 1), `head_moved` (3), and `not_signed_in` or `unauthorized` (4). GitHub settings and sign-in below are independent.
+
+## GitHub settings
 
 `~/.config/mizcode-reviewer/config.json`:
 
@@ -235,7 +243,7 @@ With `--dry-run`, post prints the JSON input for `submit_review` and stops. The 
 }
 ```
 
-Otherwise post signs in as the App with the settings above, gets an installation token limited to the one repository, and checks the pull request head. If the head is not `head_sha`, it posts nothing and fails with `head_moved`: review the new head and post again. Then it lists the App's reviews on the pull request. If one is at `head_sha` with the same body and the same inline comments, it posts nothing and prints that review's URL, so running post again after a lost reply does not post every comment twice. Otherwise it posts the review, always a COMMENT review: it never approves or requests changes. On success it prints the review's URL and a newline:
+For GitHub, otherwise post signs in as the App with the settings above, gets an installation token limited to the one repository, and checks the pull request head. If the head is not `head_sha`, it posts nothing and fails with `head_moved`: review the new head and post again. Then it lists the App's reviews on the pull request. If one is at `head_sha` with the same body and the same inline comments, it posts nothing and prints that review's URL, so running post again after a lost reply does not post every comment twice. Otherwise it posts the review, always a COMMENT review: it never approves or requests changes. On success it prints the review's URL and a newline:
 
 ```text
 https://github.com/Mizanic/mizcode-reviewer/pull/36#pullrequestreview-123

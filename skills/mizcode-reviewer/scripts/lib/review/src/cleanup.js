@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { BadInput } from "./config.js";
+import { closeWorkspace } from "./source.js";
 import { git } from "./git.js";
 const OPTIONS = {
     workdir: { type: "string" },
@@ -39,6 +40,12 @@ async function readState(workdir) {
     if ((worktree !== null && typeof worktree !== "string") || (repoRoot !== null && typeof repoRoot !== "string")) {
         throw new BadInput(`${path} must have worktree and repo_root, each a path or null.`);
     }
+    const { forge, workspace } = state;
+    if (forge === "source" && worktree) {
+        if (!repoRoot || typeof workspace !== "string")
+            throw new BadInput("Missing Source workspace metadata.");
+        return { worktree, repoRoot, workspace };
+    }
     return { worktree, repoRoot };
 }
 // Returns the text to print: the usage, or the result as JSON.
@@ -55,10 +62,14 @@ export async function cleanup(argv, options) {
     if (!parsed.values.workdir) {
         throw new BadInput("Missing --workdir. Run review.js cleanup --help for usage.");
     }
-    const { worktree, repoRoot } = await readState(parsed.values.workdir);
+    const { worktree, repoRoot, workspace } = await readState(parsed.values.workdir);
     if (!worktree)
         return `${JSON.stringify({ worktree: null, result: "none" })}\n`;
     const cwd = repoRoot ?? options.cwd ?? process.cwd();
+    if (workspace) {
+        await closeWorkspace(workspace, cwd);
+        return `${JSON.stringify({ worktree, result: "removed" })}\n`;
+    }
     // Checked first because some git versions refuse to remove a worktree whose
     // directory is gone, and others remove its entry without a word.
     if (!existsSync(worktree)) {

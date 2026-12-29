@@ -22,6 +22,7 @@ describe("McpStack", () => {
       Handler: "index.handler",
       Environment: {
         Variables: {
+          MIZCODE_SOURCE_SECRET_PARAMETER: "/mizcode-reviewer/source/app-secret",
           MIZCODE_APP_ID: "5312457",
           MIZCODE_CLIENT_ID: "Iv23libdXUQOTm5d8vFp",
           MIZCODE_APP_KEY_PARAMETER: APP_KEY_PARAMETER,
@@ -57,7 +58,7 @@ describe("McpStack", () => {
     });
   });
 
-  it("lets the function read only the two parameters", () => {
+  it("lets the function read only the three parameters", () => {
     const policies = template.findResources("AWS::IAM::Policy");
     const statements = Object.values(policies).flatMap(
       (policy) => (policy as { Properties: { PolicyDocument: { Statement: unknown[] } } }).Properties.PolicyDocument.Statement,
@@ -67,6 +68,7 @@ describe("McpStack", () => {
     expect(text).toContain('"Action":"ssm:GetParameters"');
     expect(text).toContain(":parameter/mizcode-reviewer/app-private-key");
     expect(text).toContain(":parameter/mizcode-reviewer/client-secret");
+    expect(text).toContain(":parameter/mizcode-reviewer/source/app-secret");
   });
 
   it("keeps logs for three months", () => {

@@ -34,16 +34,15 @@ export function githubRepoFromUrl(url: string): string | undefined {
   return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
-// The repo of the clone in cwd, from origin as configured, before any
-// insteadOf rewrite.
-export async function originRepo(cwd: string): Promise<string | undefined> {
-  const result = await git(["config", "--get", "remote.origin.url"], cwd);
-  return result.code === 0 ? githubRepoFromUrl(result.stdout) : undefined;
+export function sourceRepo(url: string): string | undefined {
+  return /^(?:https:\/\/source\.tanstack\.com\/|ssh:\/\/git@source\.tanstack\.com\/|git@source\.tanstack\.com:)([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url.trim())?.[1];
 }
 
 // True if a git remote URL points at owner/name (ssh or https, with or
 // without .git).
 export function urlMatches(url: string, repo: string): boolean {
+  // Synced PR numbers and Git object IDs can differ between the two remotes.
+  if (sourceRepo(url)) return false;
   let normalized = url.toLowerCase();
   if (normalized.endsWith(".git")) normalized = normalized.slice(0, -4);
   return normalized.replaceAll(":", "/").endsWith(`/${repo.toLowerCase()}`);

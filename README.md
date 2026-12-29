@@ -1,8 +1,8 @@
 # mizcode-reviewer
 
-mizcode-reviewer lets your AI coding tool, Claude Code, Codex or OpenCode, post its pull request reviews as `mizcode-reviewer[bot]` instead of under your own GitHub account.
+mizcode-reviewer lets your AI coding tool, Claude Code, Codex or OpenCode, publish reviews as `mizcode-reviewer[bot]` on GitHub or `mizcode-reviewer[app]` on [TanStack Source](#tanstack-source). Your AI tool runs the review on your own subscription.
 
-## How it works
+## How it works on GitHub
 
 1. Your AI tool runs the `mizcode-reviewer` skill. The skill's script, `review.js gather`, reads the pull request with your own GitHub sign-in and stages it in a temporary directory.
 2. The skill asks the mizcode-reviewer server, through its MCP tool `check_repo`, whether `mizcode-reviewer[bot]` is installed on the repository and you can write to it. If not, the skill stops before reviewing and shows the install link or the reason.
@@ -11,7 +11,7 @@ mizcode-reviewer lets your AI coding tool, Claude Code, Codex or OpenCode, post 
 5. The server asks GitHub whose token it is, and checks again that the bot is installed and you can write to the repository.
 6. If the pull request has new commits since the review was written, it posts nothing. Otherwise it posts the review as a comment review from `mizcode-reviewer[bot]`.
 
-The server receives only the repository name and the review you send it. Your token stays on your machine.
+The server receives the credential to verify access on each tool call. It does not store it or log it. Your GitHub refresh token stays on your machine.
 
 ## Install
 
@@ -42,11 +42,30 @@ OpenCode can't run a command to add your sign-in to its requests, so its plugin 
 
 The plugin adds the review skill and the connection to the server. Start a new session after you install it.
 
-Then install the bot on the repositories you want reviewed: https://github.com/apps/mizcode-reviewer/installations/new
+For GitHub, install the bot on the repositories you want reviewed: https://github.com/apps/mizcode-reviewer/installations/new
 
 In an organization, a repository admin can install the bot on the repositories they administer, unless the organization allows only owners to install apps. Other members see Request instead of Install: GitHub emails the organization's owners, and reviews post once an owner installs it. Until then the skill stops before reviewing and shows the install link.
 
-## Use
+## TanStack Source
+
+Install [MizCode Reviewer](https://source.tanstack.com/apps/mizcode-reviewer) on the account or organization that owns the repository. Select all repositories or individual ones. Grant the app `contents:read`, `pulls:read`, `issues:read` and `issues:comment`.
+
+Each reviewer needs write access to the repository. Create a separate, expiring [Source personal token](https://source.tanstack.com/docs/tokens) with **Read** access scoped to the repositories you want reviewed. Set `MIZCODE_SOURCE_TOKEN` in the environment of the tool running the skill. For example, in bash before starting the tool, use the Source CLI to request a token for one repository.
+
+```sh
+MIZCODE_SOURCE_TOKEN="$(src token create --repo source.tanstack.com/acme/widgets --read --expires 7d --name mizcode-reviewer)"
+export MIZCODE_SOURCE_TOKEN
+```
+
+The plugin sends this credential to Source to read the PR and to the shared MCP server to authorize each operation. Use a dedicated scoped token. Never supply the app secret or a general CLI login. Revoke the token in Source settings when you stop using the plugin.
+
+Ask for `/mizcode-reviewer 5 --forge source --repo acme/widgets`. Use the **Source PR number**, including on GitHub-synced repositories. The plugin checks the installation and the caller's write access before reviewing and again before posting. It uses Source's writer-only list of CI environments to check permissions without changing anything. It reads no secret values. Only the app token can publish the review.
+
+With a matching Source clone and `src` installed, gather creates an isolated Source workspace at the exact head. Otherwise check the coverage notes. Source must return a complete diff and file list. A review can contain up to 100 inline comments. Source checks the full commit ID on each inline comment. For a summary alone the server checks the head immediately before submission, but Source offers no atomic head condition for that request.
+
+The existing Lambda reads the Source app secret from the SecureString `/mizcode-reviewer/source/app-secret`. Deploy the updated stack before using the Source client. No webhook setup is required.
+
+## Use on GitHub
 
 Ask your AI tool to review a pull request, for example `/mizcode-reviewer 42`.
 
