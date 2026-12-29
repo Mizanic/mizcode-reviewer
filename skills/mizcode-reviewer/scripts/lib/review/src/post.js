@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { postReviewAsApp } from "../../server/src/index.js";
+import { FULL_COMMIT_SHA, postReviewAsApp } from "../../server/src/index.js";
 import { BadInput, loadConfig } from "./config.js";
 const OPTIONS = {
     workdir: { type: "string" },
@@ -87,8 +87,8 @@ async function readState(workdir) {
     }
     const { repo, pr, head_sha: headSha } = (isObject(state) ? state : {});
     const match = typeof repo === "string" ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
-    if (!match || !isPositiveInteger(pr) || typeof headSha !== "string" || !/^[0-9a-f]{40}$/.test(headSha)) {
-        throw new BadInput(`${path} must have repo as owner/name, pr as a number and head_sha as a full commit SHA. Run gather again.`);
+    if (!match || !isPositiveInteger(pr) || typeof headSha !== "string" || !FULL_COMMIT_SHA.test(headSha) || headSha !== headSha.toLowerCase()) {
+        throw new BadInput(`${path} must have repo as owner/name, pr as a number and head_sha as a full commit SHA (40 or 64 lowercase hex digits). Run gather again.`);
     }
     return { repo: { owner: match[1], name: match[2] }, pr, headSha };
 }

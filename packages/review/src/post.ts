@@ -7,7 +7,7 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { postReviewAsApp, type Repo, type Review, type ReviewComment } from "../../server/src/index.js";
+import { FULL_COMMIT_SHA, postReviewAsApp, type Repo, type Review, type ReviewComment } from "../../server/src/index.js";
 import { BadInput, loadConfig } from "./config.js";
 import type { RunOptions } from "./review.js";
 
@@ -127,8 +127,8 @@ async function readState(workdir: string): Promise<State> {
   }
   const { repo, pr, head_sha: headSha } = (isObject(state) ? state : {}) as Record<string, unknown>;
   const match = typeof repo === "string" ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
-  if (!match || !isPositiveInteger(pr) || typeof headSha !== "string" || !/^[0-9a-f]{40}$/.test(headSha)) {
-    throw new BadInput(`${path} must have repo as owner/name, pr as a number and head_sha as a full commit SHA. Run gather again.`);
+  if (!match || !isPositiveInteger(pr) || typeof headSha !== "string" || !FULL_COMMIT_SHA.test(headSha) || headSha !== headSha.toLowerCase()) {
+    throw new BadInput(`${path} must have repo as owner/name, pr as a number and head_sha as a full commit SHA (40 or 64 lowercase hex digits). Run gather again.`);
   }
   return { repo: { owner: match[1] as string, name: match[2] as string }, pr, headSha };
 }

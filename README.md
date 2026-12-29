@@ -131,7 +131,7 @@ node <skill>/scripts/review.js mcp
 node packages/server/dist/cli.js --app-id <id> --key-file <path> --repo <owner/name> --pr <number> --sha <commit> --review <review.json>
 ```
 
-`--sha` is the full commit SHA the review was written against. review.json holds the review:
+`--sha` is the full commit ID the review was written against, with 40 hex digits for SHA-1 or 64 for SHA-256. review.json holds the review:
 
 ```json
 {

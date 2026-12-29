@@ -11,6 +11,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
+  FULL_COMMIT_SHA,
   GitHubClientError,
   checkRepoAccess,
   checkUserToken,
@@ -58,7 +59,7 @@ const submitReviewInput = z.strictObject({
   pull_number: z.int().positive().describe("The pull request number"),
   commit_sha: z
     .string()
-    .regex(/^[0-9a-fA-F]{40}$/, "commit_sha must be a full 40-character commit SHA")
+    .regex(FULL_COMMIT_SHA, "commit_sha must be a full 40- or 64-character commit SHA")
     .describe("The full commit SHA the review was written against"),
   body: z.string().regex(/\S/, "body must not be blank").describe("Markdown summary of the review"),
   comments: z.array(comment).describe("Inline comments. Use [] for none"),

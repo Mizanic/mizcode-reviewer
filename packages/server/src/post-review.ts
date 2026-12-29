@@ -6,6 +6,7 @@ import { createPrivateKey } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
+  FULL_COMMIT_SHA,
   GitHubClientError,
   postReviewAsApp,
   type ClientOptions,
@@ -26,7 +27,7 @@ Options:
   --key-file <path>    The App's private key, the .pem file from the App settings
   --repo <owner/name>  The repository
   --pr <number>        The pull request number
-  --sha <commit>       The full commit SHA the review was written against
+  --sha <commit>       The full commit SHA the review was written against (40 or 64 hex digits)
   --review <path>      The review: {"body": "...", "comments": [...]}
   -h, --help           Show this help
 
@@ -194,8 +195,8 @@ async function readConfig(values: Partial<Record<(typeof REQUIRED)[number], stri
   if (!/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(pullNumber)) {
     throw new BadInput(`--pr must be a pull request number, not "${pr}".`);
   }
-  if (!/^[0-9a-fA-F]{40}$/.test(sha)) {
-    throw new BadInput(`--sha must be the full 40-character commit SHA the review was written against, not "${sha}".`);
+  if (!FULL_COMMIT_SHA.test(sha)) {
+    throw new BadInput(`--sha must be the full 40- or 64-character commit SHA the review was written against, not "${sha}".`);
   }
 
   const privateKey = await readInput(keyFile, "--key-file");

@@ -223,12 +223,13 @@ post then:
 
    Findings without a `line` follow the verdict line under `Findings without a line:`, each as `` - `<path>` `` with the badge and title, then its body indented by two spaces. Suspicions follow under `Unverified — severe if real, could not be proved:`, each as ``- `<path>:<line>` — <consequence> Check: <check>``. The all-clear sentence and the hidden marker are what forge's watcher matches. Keep both byte-for-byte.
 
-With `--dry-run`, post prints the review as JSON, indented by two spaces, and stops:
+With `--dry-run`, post prints the JSON input for `submit_review` and stops. The `commit_sha` field preserves the full `head_sha` from gather, with 40 lowercase hex digits for SHA-1 or 64 for SHA-256. Only the summary abbreviates it.
 
 ```json
 {
-  "commit_id": "<head_sha>",
-  "event": "COMMENT",
+  "repo": "Mizanic/mizcode-reviewer",
+  "pull_number": 36,
+  "commit_sha": "<head_sha>",
   "body": "<the summary>",
   "comments": [{ "path": "src/app.ts", "line": 3, "side": "RIGHT", "body": "<the comment>" }]
 }
