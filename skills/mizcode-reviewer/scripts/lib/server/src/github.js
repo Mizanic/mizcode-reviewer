@@ -7,6 +7,8 @@ import { sign } from "node:crypto";
 const API_URL = "https://api.github.com";
 const API_VERSION = "2022-11-28";
 const USER_AGENT = "mizcode-reviewer";
+// Full Git object IDs for SHA-1 and SHA-256 repositories.
+export const FULL_COMMIT_SHA = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
 export class GitHubClientError extends Error {
     code;
     status;

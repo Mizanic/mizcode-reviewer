@@ -125,13 +125,14 @@ describe("post-review", () => {
     });
   });
 
-  it("accepts an uppercase SHA and posts it in lowercase", async () => {
-    const github = mockGitHub([installation, token, pull, app, noReviews, posted]);
+  it.each([sha, "b".repeat(64)])("posts the full lowercase ID for uppercase input %s", async (head) => {
+    const current = { status: 200, body: { head: { sha: head } } };
+    const github = mockGitHub([installation, token, current, app, noReviews, posted]);
 
-    const result = await run(args({ "--sha": sha.toUpperCase() }), github.options);
+    const result = await run(args({ "--sha": head.toUpperCase() }), github.options);
 
     expect(result.code).toBe(0);
-    expect((github.calls.at(-1)?.body as { commit_id: string }).commit_id).toBe(sha);
+    expect((github.calls.at(-1)?.body as { commit_id: string }).commit_id).toBe(head);
   });
 
   it("accepts an empty comments array", async () => {
@@ -178,6 +179,10 @@ describe("post-review argument errors", () => {
     ["--pr", "99999999999999999999"],
     ["--sha", "abc1234"],
     ["--sha", "z".repeat(40)],
+    ["--sha", "a".repeat(41)],
+    ["--sha", "a".repeat(63)],
+    ["--sha", "g".repeat(64)],
+    ["--sha", "a".repeat(65)],
   ])("rejects %s %s", async (flag, value) => {
     expect(await badInput(args({ [flag]: value }))).toContain(flag);
   });

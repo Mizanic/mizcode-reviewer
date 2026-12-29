@@ -5,6 +5,7 @@ import { checkAnchors, parseFindings, parseSuspicions, renderSummary, SIGNATURE,
 import { home, mockGitHub, newDir, run } from "./helpers.js";
 
 const sha = "1e43c532b81527f0c71614b8220c3ea8436710d9";
+const sha256 = sha + "abcdef0123456789abcdef01";
 const installation = { status: 200, body: { id: 99 } };
 const token = { status: 201, body: { token: "ghs_installation" } };
 const pull = (headSha = sha) => ({ status: 200, body: { head: { sha: headSha } } });
@@ -277,6 +278,14 @@ describe("post: summary text", () => {
 });
 
 describe("post: dry run", () => {
+  it("preserves the full SHA-256 head in the submit_review input", async () => {
+    const { github, result } = post([], { dryRun: true, dir: workdir({ head_sha: sha256 }) });
+    const out = await result;
+    expect(out.code).toBe(0);
+    expect(JSON.parse(out.stdout).commit_sha).toBe(sha256);
+    expect(github.calls).toEqual([]);
+  });
+
   it("prints the all-clear review for no findings and calls nothing", async () => {
     const review = await dryRun([]);
     expect(review).toEqual({
@@ -444,8 +453,8 @@ describe("post: errors", () => {
     expect(out.error?.message).toContain("There is no state.json");
   });
 
-  it("exits 2 with bad_input for a state.json without a full head SHA", async () => {
-    const out = await post([], { dir: workdir({ head_sha: "abc" }) }).result;
+  it.each(["abc", sha256.slice(0, 63), sha256 + "0", "g".repeat(64), sha.toUpperCase()])("rejects invalid head_sha %s", async (head_sha) => {
+    const out = await post([], { dir: workdir({ head_sha }) }).result;
     expect(out.code).toBe(2);
     expect(out.error?.message).toContain("head_sha as a full commit SHA");
   });
@@ -531,9 +540,9 @@ describe("post: errors", () => {
     });
   });
 
-  it("exits 3 with head_moved and current_head when the head moved, posting nothing", async () => {
-    const moved = "b".repeat(40);
-    const { github, result } = post([finding], { responses: [installation, token, pull(moved)] });
+  it.each([sha, sha256])("refuses to post when only the last digit of %s changed", async (head) => {
+    const moved = head.slice(0, -1) + "0";
+    const { github, result } = post([finding], { dir: workdir({ head_sha: head }), responses: [installation, token, pull(moved)] });
     const out = await result;
     expect(out.code).toBe(3);
     expect(out.stdout).toBe("");

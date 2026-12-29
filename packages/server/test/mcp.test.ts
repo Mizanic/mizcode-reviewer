@@ -129,13 +129,14 @@ describe("submit_review MCP server", () => {
     expect((github.calls.at(-1)?.body as { body: string }).body).toBe("  Summary\n");
   });
 
-  it("accepts an uppercase commit SHA and posts it in lowercase", async () => {
-    const github = mockGitHub([installation, token, canWrite, pull, app, noReviews, posted]);
+  it.each([sha, "b".repeat(64)])("posts the full lowercase ID for uppercase input %s", async (head) => {
+    const current = { status: 200, body: { head: { sha: head } } };
+    const github = mockGitHub([installation, token, canWrite, current, app, noReviews, posted]);
 
-    const response = await submit(config(github.options), { ...input, commit_sha: "A".repeat(40) });
+    const response = await submit(config(github.options), { ...input, commit_sha: head.toUpperCase() });
 
     expect(response.isError).toBe(false);
-    expect((github.calls.at(-1)?.body as { commit_id: string }).commit_id).toBe(sha);
+    expect((github.calls.at(-1)?.body as { commit_id: string }).commit_id).toBe(head);
   });
 
   it("returns the App's earlier review at this commit instead of posting again", async () => {
@@ -177,7 +178,9 @@ describe("submit_review MCP server", () => {
 
   it.each([
     ["repo without an owner", { repo: "widgets" }, "repo must be owner/name"],
-    ["a short SHA", { commit_sha: "abc123" }, "commit_sha must be a full 40-character commit SHA"],
+    ["a short SHA", { commit_sha: "abc123" }, "commit_sha must be a full 40- or 64-character commit SHA"],
+    ["a truncated SHA-256 ID", { commit_sha: "a".repeat(63) }, "commit_sha"],
+    ["a non-hex SHA-256 ID", { commit_sha: "g".repeat(64) }, "commit_sha"],
     ["pull_number zero", { pull_number: 0 }, "pull_number"],
     ["a blank body", { body: "  " }, "body must not be blank"],
     ["an event field", { event: "APPROVE" }, "event"],
