@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { BadInput } from "./config.js";
+import { closeWorkspace } from "./source.js";
 import { git } from "./git.js";
 import type { RunOptions } from "./review.js";
 
@@ -29,7 +30,7 @@ function withoutPeriod(text: string): string {
   return text.replace(/\.+$/, "");
 }
 
-async function readState(workdir: string): Promise<{ worktree: string | null; repoRoot: string | null }> {
+async function readState(workdir: string): Promise<{ worktree: string | null; repoRoot: string | null; workspace?: string }> {
   const path = join(workdir, "state.json");
   let state: unknown;
   try {
@@ -43,6 +44,11 @@ async function readState(workdir: string): Promise<{ worktree: string | null; re
   const { worktree, repo_root: repoRoot } = (state ?? {}) as { worktree?: unknown; repo_root?: unknown };
   if ((worktree !== null && typeof worktree !== "string") || (repoRoot !== null && typeof repoRoot !== "string")) {
     throw new BadInput(`${path} must have worktree and repo_root, each a path or null.`);
+  }
+  const { forge, workspace } = state as { forge?: unknown; workspace?: unknown };
+  if (forge === "source" && worktree) {
+    if (!repoRoot || typeof workspace !== "string") throw new BadInput("Missing Source workspace metadata.");
+    return { worktree, repoRoot, workspace };
   }
   return { worktree, repoRoot };
 }
@@ -60,10 +66,14 @@ export async function cleanup(argv: string[], options: RunOptions): Promise<stri
     throw new BadInput("Missing --workdir. Run review.js cleanup --help for usage.");
   }
 
-  const { worktree, repoRoot } = await readState(parsed.values.workdir);
+  const { worktree, repoRoot, workspace } = await readState(parsed.values.workdir);
   if (!worktree) return `${JSON.stringify({ worktree: null, result: "none" })}\n`;
 
   const cwd = repoRoot ?? options.cwd ?? process.cwd();
+  if (workspace) {
+    await closeWorkspace(workspace, cwd);
+    return `${JSON.stringify({ worktree, result: "removed" })}\n`;
+  }
   // Checked first because some git versions refuse to remove a worktree whose
   // directory is gone, and others remove its entry without a word.
   if (!existsSync(worktree)) {

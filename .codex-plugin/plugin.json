@@ -1,7 +1,7 @@
 {
   "name": "mizcode-reviewer",
-  "version": "0.2.5",
-  "description": "Post your AI tool's pull request reviews as mizcode-reviewer[bot] instead of under your own GitHub account.",
+  "version": "0.3.0",
+  "description": "Publish your AI tool's pull request reviews as the MizCode Reviewer app on GitHub or TanStack Source.",
   "author": {
     "name": "Mizanic"
   },
@@ -12,7 +12,7 @@
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "mizcode-reviewer",
-    "shortDescription": "Post PR reviews as mizcode-reviewer[bot]",
+    "shortDescription": "Post app reviews on GitHub and TanStack Source",
     "developerName": "Mizanic"
   }
 }

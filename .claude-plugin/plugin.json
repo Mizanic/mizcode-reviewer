@@ -1,6 +1,6 @@
 {
   "name": "mizcode-reviewer",
-  "description": "Post your AI tool's pull request reviews as mizcode-reviewer[bot] instead of under your own GitHub account.",
+  "description": "Publish your AI tool's pull request reviews as the MizCode Reviewer app on GitHub or TanStack Source.",
   "author": {
     "name": "Mizanic"
   },

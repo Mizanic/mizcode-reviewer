@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FULL_COMMIT_SHA, postReviewAsApp, type Repo, type Review, type ReviewComment } from "../../server/src/index.js";
+import { sourceTool } from "./source.js";
 import { BadInput, loadConfig } from "./config.js";
 import type { RunOptions } from "./review.js";
 
@@ -23,7 +24,7 @@ const OPTIONS = {
 export const POST_USAGE = `Usage: review.js post --workdir <dir> --findings-file <file> [--suspicions-file <file>] --signed-by <label> [--dry-run]
 
 Renders the findings into a COMMENT review and posts it to the pull request as
-the GitHub App. Posts nothing if the pull request head is no longer the commit
+the GitHub App or the shared Source App. Posts nothing if the pull request head is no longer the commit
 gather staged. If the App already posted the same review at that commit, posts
 nothing and prints that review's URL. P3 findings are dropped; P0, P1 and P2
 are posted.
@@ -73,6 +74,7 @@ export interface Suspicion {
 }
 
 interface State {
+  source: boolean;
   repo: Repo;
   pr: number;
   headSha: string;
@@ -125,12 +127,13 @@ async function readState(workdir: string): Promise<State> {
     }
     throw new BadInput(`Could not read ${path}: ${withoutPeriod((error as Error).message)}.`);
   }
-  const { repo, pr, head_sha: headSha } = (isObject(state) ? state : {}) as Record<string, unknown>;
+  const { repo, pr, forge, head_sha: headSha } = (isObject(state) ? state : {}) as Record<string, unknown>;
   const match = typeof repo === "string" ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
   if (!match || !isPositiveInteger(pr) || typeof headSha !== "string" || !FULL_COMMIT_SHA.test(headSha) || headSha !== headSha.toLowerCase()) {
     throw new BadInput(`${path} must have repo as owner/name, pr as a number and head_sha as a full commit SHA (40 or 64 lowercase hex digits). Run gather again.`);
   }
-  return { repo: { owner: match[1] as string, name: match[2] as string }, pr, headSha };
+  if (forge !== undefined && forge !== "source") throw new BadInput("Unknown forge in state.json. Run gather again.");
+  return { source: forge === "source", repo: { owner: match[1] as string, name: match[2] as string }, pr, headSha };
 }
 
 function parseSide(value: unknown, where: string, errors: string[]): Side | undefined {
@@ -442,19 +445,15 @@ export async function post(argv: string[], options: RunOptions): Promise<string>
     comments: inline.map(toComment),
   };
 
-  if (values["dry-run"]) {
-    return `${JSON.stringify(
-      {
-        repo: `${state.repo.owner}/${state.repo.name}`,
-        pull_number: state.pr,
-        commit_sha: state.headSha,
-        body: review.body,
-        comments: review.comments,
-      },
-      null,
-      2,
-    )}\n`;
-  }
+  const payload = {
+    ...(state.source && { forge: "source" }),
+    repo: `${state.repo.owner}/${state.repo.name}`,
+    pull_number: state.pr,
+    commit_sha: state.headSha,
+    ...review,
+  };
+  if (values["dry-run"]) return `${JSON.stringify(payload, null, 2)}\n`;
+  if (state.source) return `${await sourceTool("submit_review", payload, options)}\n`;
 
   const config = await loadConfig(options.home);
   const posted = await postReviewAsApp(

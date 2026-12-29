@@ -3,7 +3,7 @@
 // web standard Request, passes it to handleMcpRequest, the same code the local
 // server runs, and turns the Response back into a proxy result.
 //
-// The App private key and the App's client secret are SecureString parameters
+// The GitHub App key and client secret and the Source app secret are SecureString parameters
 // in SSM Parameter Store. The handler reads them once per execution
 // environment, on its first request, and never logs them. The App ID and the
 // client ID are public and come from environment variables.
@@ -37,6 +37,7 @@ export interface LambdaEnv {
   MIZCODE_CLIENT_ID?: string;
   MIZCODE_APP_KEY_PARAMETER?: string;
   MIZCODE_CLIENT_SECRET_PARAMETER?: string;
+  MIZCODE_SOURCE_SECRET_PARAMETER?: string;
 }
 
 // The part of SSMClient that loadConfig uses, so a test can pass a fake.
@@ -53,7 +54,7 @@ function required(env: LambdaEnv, name: keyof LambdaEnv): string {
   return value;
 }
 
-// Builds the server config from the environment and the two parameters. An
+// Builds the server config from the environment and the SSM parameters. An
 // error names the variable or parameter that is wrong, never a value.
 export async function loadConfig(env: LambdaEnv, ssm: ParameterReader): Promise<McpConfig> {
   const appId = required(env, "MIZCODE_APP_ID");
@@ -61,7 +62,10 @@ export async function loadConfig(env: LambdaEnv, ssm: ParameterReader): Promise<
   const keyName = required(env, "MIZCODE_APP_KEY_PARAMETER");
   const secretName = required(env, "MIZCODE_CLIENT_SECRET_PARAMETER");
 
-  const result = await ssm.send(new GetParametersCommand({ Names: [keyName, secretName], WithDecryption: true }));
+  const sourceName = env.MIZCODE_SOURCE_SECRET_PARAMETER;
+  const names = [keyName, secretName];
+  if (sourceName) names.push(sourceName);
+  const result = await ssm.send(new GetParametersCommand({ Names: names, WithDecryption: true }));
   const values = new Map((result.Parameters ?? []).map((parameter) => [parameter.Name, parameter.Value]));
   const missing = [keyName, secretName].filter((name) => !values.get(name));
   if (missing.length > 0) throw new Error(`Parameter Store has no value for ${missing.join(" and ")}.`);
@@ -75,7 +79,10 @@ export async function loadConfig(env: LambdaEnv, ssm: ParameterReader): Promise<
   }
   if (keyType !== "rsa") throw new Error(`${keyName} is not an RSA private key. Use the App's .pem file.`);
 
+  // A missing Source credential must not take GitHub offline.
+  const sourceSecret = sourceName && values.get(sourceName);
   return {
+    source: sourceSecret ? { secret: sourceSecret } : undefined,
     appId,
     privateKey,
     authenticate: githubUserAuth(clientId, values.get(secretName) as string),

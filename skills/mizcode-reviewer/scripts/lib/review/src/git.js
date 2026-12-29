@@ -22,15 +22,15 @@ export function githubRepoFromUrl(url) {
     const match = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::\d+)?\/|git@github\.com:)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(url.trim());
     return match ? `${match[1]}/${match[2]}` : undefined;
 }
-// The repo of the clone in cwd, from origin as configured, before any
-// insteadOf rewrite.
-export async function originRepo(cwd) {
-    const result = await git(["config", "--get", "remote.origin.url"], cwd);
-    return result.code === 0 ? githubRepoFromUrl(result.stdout) : undefined;
+export function sourceRepo(url) {
+    return /^(?:https:\/\/source\.tanstack\.com\/|ssh:\/\/git@source\.tanstack\.com\/|git@source\.tanstack\.com:)([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url.trim())?.[1];
 }
 // True if a git remote URL points at owner/name (ssh or https, with or
 // without .git).
 export function urlMatches(url, repo) {
+    // Synced PR numbers and Git object IDs can differ between the two remotes.
+    if (sourceRepo(url))
+        return false;
     let normalized = url.toLowerCase();
     if (normalized.endsWith(".git"))
         normalized = normalized.slice(0, -4);

@@ -198,6 +198,17 @@ describe("loadConfig", () => {
     expect(loaded.privateKey).toBe(privateKey);
   });
 
+  it("loads the Source app secret from its own parameter, keeping GitHub available if it is absent", async () => {
+    const name = "/mizcode-reviewer/source/app-secret";
+    const settings = { ...env, MIZCODE_SOURCE_SECRET_PARAMETER: name };
+    const reader = ssm({ ...both, [name]: "tsk_source" });
+    expect((await loadConfig(settings, reader)).source?.secret).toBe("tsk_source");
+    expect(reader.commands[0]?.input.Names).toContain(name);
+    const partial = await loadConfig(settings, ssm(both));
+    expect(partial.source).toBeUndefined();
+    expect(partial.privateKey).toBe(privateKey);
+  });
+
   it("checks tokens with the App's client ID and the client secret from Parameter Store", async () => {
     const requests: Array<{ url: string; authorization: string | null }> = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {

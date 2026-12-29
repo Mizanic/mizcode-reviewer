@@ -3,6 +3,7 @@
 // so tests can call it.
 
 import { GitHubClientError, type ClientOptions, type Output } from "../../server/src/index.js";
+import { SourceError } from "../../server/src/source.js";
 import { agent } from "./agent.js";
 import { GitFailed, cleanup } from "./cleanup.js";
 import { AgentFailed, BadInput, NotConfigured, ReviewIncomplete } from "./config.js";
@@ -34,7 +35,7 @@ export interface RunOptions extends ClientOptions {
 export const USAGE = `Usage: review.js <command> [options]
 
 Commands:
-  gather <pr> [--repo <owner/name>]  Stage the pull request for review in a new temp workdir
+  gather <pr> [--repo <owner/name>] [--forge github|source]  Stage the pull request for review in a new temp workdir
   agent <cursor|opencode> --workdir <dir>
                                      Have Cursor or OpenCode review the staged pull request
                                      and write findings.json and suspicions.json
@@ -48,7 +49,9 @@ Commands:
 
 Run review.js <command> --help for a command's options.
 
-gather reads the pull request as the signed-in user: run login first. post
+For Source, set MIZCODE_SOURCE_TOKEN to a dedicated repository-scoped personal
+token. gather and post call the shared server with this token.
+For GitHub, gather reads the pull request as the signed-in user. Run login first. post
 without --dry-run posts with an App key from ~/.config/mizcode-reviewer/config.json
 ({"app_id": <id>, "key_file": <path>}); the skill posts through the shared
 bot's submit_review MCP tool instead.
@@ -118,6 +121,10 @@ export async function runReview(argv: string[], output: Output, options: RunOpti
     output.stdout(await command(rest, options));
     return 0;
   } catch (error) {
+    if (error instanceof SourceError) {
+      const code = error.code === "head_moved" ? 3 : error.code === "bad_input" ? 2 : error.code === "unauthorized" ? 4 : 1;
+      return fail(output, code, { error: error.code, message: error.message, status: error.status, current_head: error.currentHead });
+    }
     if (error instanceof BadInput) return fail(output, 2, { error: "bad_input", message: error.message });
     if (error instanceof NotConfigured) return fail(output, 4, { error: "not_configured", message: error.message });
     if (error instanceof NotSignedIn) return fail(output, 4, { error: "not_signed_in", message: error.message });

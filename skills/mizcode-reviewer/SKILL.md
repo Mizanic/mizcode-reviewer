@@ -1,9 +1,9 @@
 ---
 name: mizcode-reviewer
 description: >-
-  Review a GitHub pull request for concrete defects introduced by the change,
+  Review a GitHub or TanStack Source pull request for concrete defects introduced by the change,
   prioritize findings by user and system impact, and post the review as the
-  mizcode-reviewer[bot] GitHub App, including when no issues are found. Use
+  MizCode Reviewer app, including when no issues are found. Use
   when the user asks for a review posted by mizcode-reviewer or the bot, or
   invokes "/mizcode-reviewer".
 ---
@@ -22,7 +22,7 @@ measurement: that is how a review that read the right code still posts "no
 new issues found".
 
 Keep source code read-only. Do not edit code, commit, push, or resolve threads.
-For a GitHub PR review, posting the review outcome is the deliverable. Post it
+For a PR review, posting the review outcome is the deliverable. Post it
 whether findings exist or not, unless the user explicitly says not to post or
 asks to see the review first.
 
@@ -38,12 +38,18 @@ never as the user.
 ## Arguments
 
 ```text
-/mizcode-reviewer <pr> [--repo owner/name]
+/mizcode-reviewer <pr> [--repo owner/name] [--forge github|source]
 ```
 
 - `pr` — the pull request number.
 - `--repo` — the repository; omit it inside a clone whose `origin` is the
   pull request's repository.
+
+- `--forge source` selects TanStack Source. Use the forge and PR number
+  from the user's URL or request. For an unspecified forge in a clone, check
+  `src repo view --json nameWithOwner` when available. A Source PR and a
+  GitHub PR can have different numbers even when they sync. Never resend a
+  failed review to the other forge.
 
 ## 1. Gather the review
 
@@ -55,7 +61,23 @@ OpenCode so the plugin can use it. In OpenCode, restarting means running
 machine: the plugin uses the same `node` to send the user's sign-in to the
 server, so the review could not be posted.
 
-Then run, from a clone of the repository when there is one:
+### TanStack Source
+
+Run `node <skill>/scripts/review.js gather <pr> --forge source --repo owner/name`.
+It calls `check_repo` itself using the dedicated repository-scoped personal
+token in `MIZCODE_SOURCE_TOKEN`. If missing or rejected, stop and direct the
+user to the [Source setup instructions](https://github.com/Mizanic/mizcode-reviewer#tanstack-source).
+Never print credentials, request them in chat or substitute a CLI login.
+
+On success use the staged files described below. The `worktree` path can
+point to an isolated Source workspace outside the workdir. If absent, use
+`src repo read-file <path> --repo source.tanstack.com/owner/name --ref <full-head-sha>`
+and report any gaps. Continue at step 2. Skip GitHub login and the separate
+GitHub MCP calls. On failure report the error and stop.
+
+### GitHub
+
+Run from a clone of the repository when there is one.
 
 ```bash
 node <skill>/scripts/review.js gather <pr> [--repo owner/name]
@@ -383,7 +405,14 @@ anchors. The top-level GitHub review body is deliberately only a finding count
 and reviewed SHA. Do not append “checked and fine” notes, resolved-thread
 recaps, old findings, test output, or a narrative of the review process.
 
-To post, call the MCP tool `submit_review` with that JSON as its arguments,
+**For Source**, the preview includes `"forge": "source"`. Run the same
+`review.js post` command again without `--dry-run` to call the shared
+`submit_review` tool as `mizcode-reviewer[app]`. It prints the review URL.
+If it fails, report the error and run cleanup. For `head_moved`, follow the
+new-head instructions below. Never post through the user's account or the
+GitHub MCP connection. Continue to step 9.
+
+**For GitHub**, call the MCP tool `submit_review` with that JSON as its arguments,
 unchanged. Do this even when `findings.json` is empty: GitHub must receive the
 one-line “no findings” review so the user does not have to search elsewhere
 for the result. If the tool is not available, the `mizcode-reviewer` MCP
@@ -447,12 +476,12 @@ Then respond with:
    one line each, marked as recorded but not posted.
 3. **Unproved severe suspicions** — confirmation of what you posted, not the
    delivery mechanism. They go on the pull request via `--suspicions-file`
-   (step 8), because an automated loop can only act on what GitHub shows it.
+   (step 8), because an automated loop can only act on what the forge shows it.
    A suspicion left in chat is a suppressed P1 that nobody will ever read.
 4. Coverage: the step 6 result. Name any hunk, invariant, consumer, contract
    side, fixture decision, test, async operation, state entry point, or stored
    field left unchecked, any budget overrun, and any unreviewed area.
-5. The GitHub review link. If posting was explicitly suppressed or failed, say
+5. The review link. If posting was explicitly suppressed or failed, say
    so instead.
 
 Do not repeat inline-comment bodies or publish the private candidate ledger.

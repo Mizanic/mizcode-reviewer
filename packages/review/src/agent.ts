@@ -138,6 +138,7 @@ object:
 `;
 
 interface State {
+  source?: boolean;
   repo: string;
   pr: number;
   headSha: string;
@@ -151,9 +152,11 @@ export function buildPrompt(state: State, workdir: string, method: string, note 
     ? `    head/        — read-only worktree of the reviewed commit at ${worktree}`
     : [
         "    head/        — absent. Read files at the reviewed commit with:",
-        `                   gh api "repos/${repo}/contents/<path>?ref=${headSha}" --jq .content | base64 -d`,
+        state.source
+          ? `                   src repo read-file <path> --repo source.tanstack.com/${repo} --ref ${headSha}`
+          : `                   gh api "repos/${repo}/contents/<path>?ref=${headSha}" --jq .content | base64 -d`,
       ].join("\n");
-  return `You are reviewing GitHub pull request ${repo}#${pr} at commit ${headSha}.
+  return `You are reviewing ${state.source ? "TanStack Source" : "GitHub"} pull request ${repo}#${pr} at commit ${headSha}.
 
 Follow the review method reproduced below. It is the full text of the
 mizcode-reviewer skill, and it is the method for this review — not a summary to
@@ -167,7 +170,7 @@ ${method}
 
 - **You are the reviewer.** Do not delegate the reading to another agent.
 - Steps 1 and 8 are already done for you. Do not run \`review.js\`. Do not post
-  anything to GitHub, and do not use \`gh\` for any write operation.
+  anything to the forge, and do not use its CLI for any write operation.
 - The review context is staged at ${workdir}:
     diff.patch   — the full PR diff against its base. This is the review scope.
     pr_body.md   — the PR description.
@@ -299,12 +302,12 @@ async function readState(workdir: string): Promise<State> {
     }
     throw new BadInput(`Could not read ${path}: ${withoutPeriod((error as Error).message)}.`);
   }
-  const { repo, pr, head_sha: headSha, worktree, repo_root: repoRoot } = (isObject(state) ? state : {}) as Record<string, unknown>;
+  const { repo, pr, forge, head_sha: headSha, worktree, repo_root: repoRoot } = (isObject(state) ? state : {}) as Record<string, unknown>;
   const pathOrNull = (value: unknown) => value === null || value === undefined || typeof value === "string";
   if (typeof repo !== "string" || typeof pr !== "number" || typeof headSha !== "string" || !pathOrNull(worktree) || !pathOrNull(repoRoot)) {
     throw new BadInput(`${path} must have repo, pr and head_sha, and worktree and repo_root as paths or null. Run gather again.`);
   }
-  return { repo, pr, headSha, worktree: (worktree as string | null) ?? null, repoRoot: (repoRoot as string | null) ?? null };
+  return { source: forge === "source", repo, pr, headSha, worktree: (worktree as string | null) ?? null, repoRoot: (repoRoot as string | null) ?? null };
 }
 
 // The executable's full path on PATH, or undefined.
@@ -506,7 +509,8 @@ export async function agent(argv: string[], options: RunOptions): Promise<string
   try {
     // PWD too: opencode takes its directory from PWD, not from the process's
     // working directory, and would otherwise review the caller's checkout.
-    const childEnv = { ...env, ...invocation.env, PWD: workspace };
+    const childEnv: NodeJS.ProcessEnv = { ...env, ...invocation.env, PWD: workspace };
+    delete childEnv.MIZCODE_SOURCE_TOKEN;
     exit = await runTool(executable, invocation.argv, prompt, workspace, childEnv, args.timeout);
   } catch (error) {
     throw new AgentFailed(`Could not start ${tool.executable}: ${withoutPeriod((error as Error).message)}.`);
